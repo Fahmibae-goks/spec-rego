@@ -198,4 +198,31 @@ test('recursion keeps its place among the other compile errors', () => {
   assert.deepEqual(errorsOf(['package p\nr := r'], 'x > 1'), [
     rec('data.p.r is recursive: data.p.r -> data.p.r'),
   ]);
+  // A longer cycle, which the core's reduced check does not report, still precedes a type
+  // error elsewhere in the modules and the query's own undefined-function, type and
+  // declaration errors: OPA compiles the modules whole, recursion before types.
+  const long = 'package p\na := 1 if { b == 1 }\nb := 1 if { c == 1 }\nc := 1 if { a == 1 }';
+  const cycle = [
+    rec('data.p.a is recursive: data.p.a -> data.p.b -> data.p.c -> data.p.a'),
+    rec('data.p.b is recursive: data.p.b -> data.p.c -> data.p.a -> data.p.b'),
+    rec('data.p.c is recursive: data.p.c -> data.p.a -> data.p.b -> data.p.c'),
+  ];
+  assert.deepEqual(errorsOf([`${long}\ns := 1 + "a"`], 'data.p.s'), cycle);
+  assert.deepEqual(errorsOf([long], 'nosuchfn(1)'), cycle);
+  assert.deepEqual(errorsOf([long], '1 + "a"'), cycle);
+  assert.deepEqual(errorsOf([long], 'x := 1; x := 2'), cycle);
+  assert.deepEqual(errorsOf([long], '1 := 2'), cycle);
+  // The module errors OPA reports first still stand ahead of the cycle.
+  assert.deepEqual(errorsOf([`${long}\ns := nosuchfn(1)`], 'data.p.s'), [
+    'rego_type_error: undefined function nosuchfn',
+  ]);
+  assert.deepEqual(errorsOf([`${long}\ns := count(1, 2)`], 'data.p.s'), [
+    'rego_type_error: count: arity mismatch',
+  ]);
+  assert.deepEqual(errorsOf([`${long}\ns := 1 if { x := 1; x := 2 }`], 'data.p.s'), [
+    'rego_compile_error: var x assigned above',
+  ]);
+  assert.deepEqual(errorsOf([`${long}\ns := 1 if { 1 := 2 }`], 'data.p.s'), [
+    'rego_compile_error: cannot assign to number',
+  ]);
 });
