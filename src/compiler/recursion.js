@@ -21,6 +21,7 @@ import { compare, equal } from '../core/value.js';
 import { causeText } from './recursion/cause.js';
 import { expandSegments, knownBefore, orderedBindings, varOrigins } from './recursion/origins.js';
 import { collectRefs } from './recursion/refs.js';
+import { recursionReview } from './recursion/review.js';
 import { countVar, refText, segmentOf } from './recursion/terms.js';
 
 /** The most errors one compile reports, as OPA's error limit. */
@@ -288,13 +289,11 @@ export function checkRecursion(program) {
 defineStage('recursion', checkRecursion);
 
 // The graph is read from the program as written, before safety reorders a body.
-onBeforeStage('safety', (program) => {
+function snapshot(program) {
   if (!Array.isArray(program.modules) || snapshots.has(program.modules)) return;
   try {
     snapshots.set(program.modules, clone(program.modules));
-  } catch {
-    // A program that cannot be snapshotted is still checked as it stands at this stage.
-  }
-});
-
-onStageError((stage, error) => stage === 'modules' && error?.code === CODES.recursion);
+  } catch { /* checked as it stands at this stage */ }
+}
+onBeforeStage('safety', snapshot);
+onStageError(recursionReview(checkRecursion, snapshot), 1);
