@@ -21,6 +21,17 @@ export function onStageError(review) {
   reviews.push(review);
 }
 
+const beforeHooks = [];
+
+/**
+ * Registers `hook(program)`, run just before the stage `name` runs: a leaf whose OPA stage
+ * reads the program as an earlier stage left it (the recursion graph is built before safety
+ * reorders a body) snapshots it there.
+ */
+export function onBeforeStage(name, hook) {
+  beforeHooks.push([name, hook]);
+}
+
 const finishers = [];
 
 /** Registers `finish(program)`, run once every stage has passed: a last rewrite of the compiled program. */
@@ -40,6 +51,7 @@ export function compileProgram(modules, query) {
   for (const name of STAGES) {
     const stage = stageOf(name);
     if (stage === undefined) continue;
+    for (const [hookName, hook] of beforeHooks) if (hookName === name) hook(program);
     try {
       stage(program);
     } catch (error) {
