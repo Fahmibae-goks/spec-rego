@@ -225,4 +225,29 @@ test('recursion keeps its place among the other compile errors', () => {
   assert.deepEqual(errorsOf([`${long}\ns := 1 if { 1 := 2 }`], 'data.p.s'), [
     'rego_compile_error: cannot assign to number',
   ]);
+  // An assign inside an implicit and/or operand is the locals stage's refusal, ahead of
+  // recursion and of any type error: the review must not replace it with the unsafe
+  // variable its safety re-check would name, with or without a cycle.
+  const logic = 'package p\nimport future.keywords.and\nimport future.keywords.or\n';
+  for (const [body, word] of [
+    ['s if { x := 1 and x == 1 }', 'and'],
+    ['s if { true and x := 1 }', 'and'],
+    ['s if { x := 1 or true }', 'or'],
+    ['s if { false or x := 1 }', 'or'],
+  ]) {
+    assert.deepEqual(errorsOf([logic + body], 'data.p.s'), [
+      `rego_compile_error: cannot assign vars inside implicit ${word} operand`,
+    ]);
+  }
+  assert.deepEqual(errorsOf([`${logic}s if { x := 1 and true }\nt := 1 + "a"`], 'data.p.s'), [
+    'rego_compile_error: cannot assign vars inside implicit and operand',
+  ]);
+  assert.deepEqual(errorsOf([`${logic}a if { x := 1 or b }\nb if { c }\nc if { a }`], 'data.p.a'), [
+    'rego_compile_error: cannot assign vars inside implicit or operand',
+  ]);
+  // Where there is no cycle the review leaves the original refusal untouched: a query
+  // declaration error stands even though a module body holds an unsafe variable.
+  assert.deepEqual(errorsOf([`${logic}s if { x == 1 and true }`], 'y := 1; y := 2'), [
+    'rego_compile_error: var y assigned above',
+  ]);
 });
