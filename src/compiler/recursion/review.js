@@ -3,8 +3,11 @@
 // modules or functions stage reports on face evidence, and a declaration or assign error
 // of the query alone, must not pre-empt a recursive rule. The module errors OPA does
 // report first -- declarations, rule conflicts, undefined functions and arity in the
-// modules -- are re-checked module-only before the cycle is reported; where there is no
-// cycle the original refusal stands for the later reviews to judge.
+// modules -- are re-checked module-only before the cycle is reported. The cycle is
+// probed first, read-only: where there is none the original refusal stands untouched
+// for the later reviews to judge, since the re-checks rewrite the program and would
+// otherwise replace refusals that are not this stage's to replace (an assign inside an
+// implicit and/or operand, say, is the locals stage's refusal, not an unsafe variable).
 
 import { walk } from '../../core/ast-walk.js';
 import { CODES } from '../../core/errors.js';
@@ -41,13 +44,26 @@ export function recursionReview(checkRecursion, snapshot) {
       && DECLARATION.test(error.message);
     if (!typeRefusal && !queryRefusal) return false;
     if (hasBadAssignTarget(program.modules)) return false;
-    const moduleOnly = { ...program, query: [] };
-    stageOf('declarations')?.(moduleOnly);
-    stageOf('conflicts')?.(program);
-    stageOf('functions')?.(moduleOnly);
-    snapshot(program);
-    stageOf('safety')?.(moduleOnly);
-    checkRecursion(program);
+    // No cycle, no interception: checkRecursion only reads the program, so probing it
+    // leaves the original refusal and the program exactly as they stood.
+    try {
+      checkRecursion(program);
+    } catch (cycle) {
+      if (cycle?.code !== CODES.recursion
+        && !(cycle?.errors ?? []).some((e) => e.code === CODES.recursion)) return false;
+      const moduleOnly = { ...program, query: [] };
+      // The locals rewrite is OPA's first word on the modules: its assign refusals
+      // (a bad target, an assign inside a negated expression or an implicit and/or
+      // operand) stand ahead of the cycle, as declarations, conflicts, undefined
+      // functions and unsafe variables do.
+      stageOf('locals')?.(moduleOnly);
+      stageOf('declarations')?.(moduleOnly);
+      stageOf('conflicts')?.(program);
+      stageOf('functions')?.(moduleOnly);
+      snapshot(program);
+      stageOf('safety')?.(moduleOnly);
+      throw cycle;
+    }
     return false;
   };
 }
